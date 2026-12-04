@@ -19,6 +19,11 @@ const LABELS_HELP =
   'labels: up to 32 key-value pairs, keys of 63 characters at most (letters, digits, ".", "_" or "-", starting with a letter or digit), values of 256 characters at most, for example {"user": "alice"}';
 const LABEL_HELP = "label: a key or key=value, repeatable, for example label=user=alice";
 const LABEL_KEY = /^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/;
+const ENV_HELP =
+  'env: up to 64 variables, names of letters, digits and "_" not starting with a digit, neither PARPAING_* nor a proxy variable, values of 4096 characters at most, for example {"API_URL": "http://10.0.0.5:8080"}';
+const ENV_KEY = /^[A-Za-z_][A-Za-z0-9_]*$/;
+// parpaing's own variables: the limits, the proxy, the command id. A request cannot change them.
+const ENV_RESERVED = /^(parpaing_.*|(http|https|all|no)_proxy)$/i;
 
 const Problem = z.object({ error: z.string() }).openapi("Error");
 const Id = z.string().regex(/^[0-9a-f]{12}$/).openapi({ example: "3f9a2c7d1e4b" });
@@ -71,6 +76,20 @@ const NewSandbox = z.object({
       maxProperties: 32,
       // propertyNames is OpenAPI 3.1, which the library's types leave out; the generator writes it as given.
       ...{ propertyNames: { pattern: LABEL_KEY.source } },
+    }),
+  env: z
+    .record(
+      z.string().regex(ENV_KEY, { error: ENV_HELP }).refine((name) => !ENV_RESERVED.test(name), { error: ENV_HELP }),
+      z.string({ error: ENV_HELP }).max(4096, { error: ENV_HELP }),
+      { error: ENV_HELP },
+    )
+    .refine((env) => Object.keys(env).length <= 64, { error: ENV_HELP })
+    .optional()
+    .openapi({
+      description: "Up to 64 variables every command of the sandbox sees, fixed at creation. Never sent back by the API",
+      example: { API_URL: "http://10.0.0.5:8080" },
+      maxProperties: 64,
+      ...{ propertyNames: { pattern: ENV_KEY.source } },
     }),
 });
 // A key alone, or key=value split on the first "=": the value may hold more.
@@ -153,7 +172,7 @@ export const createSandbox = createRoute({
   request: body(NewSandbox),
   responses: {
     201: json(Sandbox, "The sandbox, running"),
-    400: json(Problem, "An image Docker cannot use, an engine this machine lacks, a limit it cannot give, a shm over memory, or malformed labels"),
+    400: json(Problem, "An image Docker cannot use, an engine this machine lacks, a limit it cannot give, a shm over memory, or malformed labels or env"),
     415: NOT_JSON,
     503: json(Problem, "Not enough free memory on the machine, even after waiting"),
   },

@@ -216,6 +216,32 @@ describe("labels", () => {
   });
 });
 
+describe("env", () => {
+  test("every command sees the variables; no answer and no log of parpaing holds them", async () => {
+    const secret = `token-${crypto.randomUUID()}`;
+    const since = Math.floor(Date.now() / 1000);
+    const res = await api("POST", "/sandboxes", { env: { GATEWAY_URL: "http://10.0.0.5:8080", GATEWAY_TOKEN: secret } });
+    assert.equal(res.status, 201);
+    const { id } = res.data;
+    created.push(id);
+    const seen = stdout((await exec(id, ["sh", "-c", "env | grep ^GATEWAY_ | sort"])).text).trim().split("\n");
+    assert.deepEqual(seen, ["GATEWAY_TOKEN=" + secret, "GATEWAY_URL=http://10.0.0.5:8080"]);
+    for (const answer of [res, await api("GET", `/sandboxes/${id}`), await api("GET", "/sandboxes")]) assert.ok(!answer.text.includes(secret), answer.text);
+    const container = new Docker().getContainer("parpaing");
+    const logs = await container.logs({ stdout: true, stderr: true, since }).catch(() => undefined);
+    if (logs) assert.ok(!logs.toString().includes(secret));
+  });
+
+  test("refuses bad variables with the env help, and parpaing's own", async () => {
+    const many = Object.fromEntries(Array.from({ length: 65 }, (_, i) => [`V${i}`, "x"]));
+    for (const env of [{ "1BAD": "x" }, { "A-B": "x" }, { PARPAING_MEMORY_MB: "1" }, { HTTP_PROXY: "x" }, { https_proxy: "x" }, { NO_PROXY: "*" }, { A: 1 }, { A: "x".repeat(4097) }, many, ["A=x"]]) {
+      const res = await api("POST", "/sandboxes", { env });
+      assert.equal(res.status, 400, JSON.stringify(env).slice(0, 80));
+      assert.match(res.data.error, /^env: /);
+    }
+  });
+});
+
 describe("daemon", () => {
   test("is PID 1, and runs images without a shell or sleep", async () => {
     const id = await newSandbox();

@@ -25,6 +25,8 @@ export interface NewSandbox {
   wait?: number;
   /** Up to 32 key-value pairs to find the sandbox by with `list()`, such as `{ user: "alice" }`. Fixed at creation. */
   labels?: Record<string, string>;
+  /** Up to 64 variables every command sees, such as `{ API_URL: "http://10.0.0.5:8080" }`. Fixed at creation, never sent back. */
+  env?: Record<string, string>;
 }
 
 export interface Sandbox {

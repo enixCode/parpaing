@@ -32,6 +32,7 @@ Each sandbox runs with an engine (an OCI runtime), chosen with `runtime` or `PAR
 | Sandbox daemon, sessions, File API, terminal | ❓ | ❓ | ❓ | Runs inside the sandbox: expected the same everywhere |
 | Preview URLs | ❓ | ❓ | ❓ | |
 | Shared memory (`shm`) | ✅ | ❓ | ❓ | Docker's `ShmSize`. runsc: gVisor may give its own `/dev/shm`; check that `df /dev/shm` shows the size. Kata: to check |
+| Variables (`env`) | ✅ | ❓ | ❓ | The container's environment, given to the engine in the OCI spec: expected the same everywhere |
 | Disk limit | ❌ | ✅ | ❓ | runc and Kata need host setup (xfs quotas): without it, Docker ignores the size, so parpaing only records it. runsc: parpaing sets gVisor's overlay size per sandbox by annotation; writes stop at exactly the size |
 | Snapshots | ❓ | ❓ | ❓ | runsc: does `docker commit` see files written inside gVisor? |
 | GPU | ❓ | ❓ | ❓ | |

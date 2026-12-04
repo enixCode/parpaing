@@ -103,8 +103,10 @@ export async function create({
   labels = {},
   // Docker's size of /dev/shm, in MB. Its pages count in the sandbox's memory, so it cannot exceed it.
   shm = 64,
+  // Variables for every command, set before parpaing's own. Never read back: the container's environment is not in any answer.
+  env = {},
   ...asked
-}: { image?: string; wait?: number; runtime?: string; network?: "internet" | "none"; labels?: Labels; shm?: number } & Partial<Limits>) {
+}: { image?: string; wait?: number; runtime?: string; network?: "internet" | "none"; labels?: Labels; shm?: number; env?: Record<string, string> } & Partial<Limits>) {
   const limits = { ...DEFAULTS };
   for (const [key, value] of Object.entries(asked)) if (value !== undefined) limits[key as keyof Limits] = value;
   if (shm > limits.memory) throw clientError(`shm: at most memory, ${limits.memory} MB for this sandbox`);
@@ -118,6 +120,7 @@ export async function create({
     Labels: { [LABELS]: JSON.stringify(labels), [LABEL]: "",[DISK_LABEL]: String(limits.disk), [NETWORK_LABEL]: net?.name ?? "none", [DAEMON_LABEL]: "1" },
     // The agent reads its limits with env: on runc, nproc, free and df show the whole machine.
     Env: [
+      ...Object.entries(env).map(([name, value]) => `${name}=${value}`),
       `PARPAING_MEMORY_MB=${limits.memory}`,
       `PARPAING_CPUS=${limits.cpus}`,
       `PARPAING_PROCESSES=${limits.processes}`,

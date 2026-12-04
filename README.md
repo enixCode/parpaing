@@ -87,6 +87,7 @@ PARPAING_ALLOW_LOCAL=1 PARPAING_BLOCK=<router IP>,<hypervisor IP> docker compose
 | Limits | `POST /sandboxes` + `memory`, `cpus`, `processes`, `disk`, `wait` | Ceilings per sandbox, readable inside with `env`. Disk: enforced on gVisor only | 🟢 Done |
 | Network | `POST /sandboxes` + `network` | `internet` through the egress proxy (HTTP, HTTPS, SOCKS5, ssh), or `none` | 🟢 Done |
 | Shared memory | `POST /sandboxes` + `shm` | Size of `/dev/shm` in MB, 64 by default, at most `memory`. Headless browsers want 512 or more | 🟢 Done |
+| Variables | `POST /sandboxes` + `env` | Up to 64 variables every command sees (a service URL, a token). Never sent back by the API, never logged. Readable by anything inside the sandbox | 🟢 Done |
 | Local network | `PARPAING_ALLOW_LOCAL=1` | Sandboxes also reach the local network through the proxy. Off by default | 🟢 Done |
 | Engine | `POST /sandboxes` + `runtime` | `runc` or `runsc` (gVisor), `PARPAING_RUNTIME` for the default | 🟢 Done |
 | Labels | `POST /sandboxes` + `labels`<br>`GET /sandboxes?label=key=value` | Key-value pairs fixed at creation, to find your sandboxes again. The list keeps the sandboxes that carry every `label` asked. Not a protection: the API key opens every sandbox | 🟢 Done |
