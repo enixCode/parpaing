@@ -10,7 +10,8 @@ const MEMORY_HELP = "memory: megabytes, a whole number from 16, for example 2048
 const CPUS_HELP = "cpus: a number of CPUs from 0.01, for example 2 or 0.5";
 const PROCESSES_HELP = "processes: a whole number from 16, for example 1024";
 const DISK_HELP = "disk: megabytes, a whole number from 1, for example 20480";
-const WAIT_HELP = "wait: seconds to wait for free memory, a whole number from 0 to 300";
+const SHM_HELP = "shm: megabytes of /dev/shm, a whole number from 1 up to memory, for example 512";
+const WAIT_HELP ="wait: seconds to wait for free memory, a whole number from 0 to 300";
 const PATH_HELP = "path: an absolute folder path, for example /root/project";
 const RUNTIME_HELP = "runtime: an engine of this machine, for example runsc (GET /info lists them)";
 const NETWORK_HELP = 'network: "internet" (through the egress proxy) or "none"';
@@ -36,6 +37,7 @@ const Sandbox = z
     cpus: limit("CPUs"),
     processes: limit("Processes and threads"),
     disk: limit("Megabytes; enforced on runsc, only recorded on runc"),
+    shm: limit("Megabytes of /dev/shm"),
     labels: Labels,
   })
   .openapi("Sandbox");
@@ -55,6 +57,9 @@ const NewSandbox = z.object({
   cpus: z.number({ error: CPUS_HELP }).min(0.01, { error: CPUS_HELP }).optional().openapi({ description: "1 by default (PARPAING_CPUS)", example: 2 }),
   processes: whole(PROCESSES_HELP, 16).optional().openapi({ description: "1024 by default (PARPAING_PROCESSES)", example: 1024 }),
   disk: whole(DISK_HELP, 1).optional().openapi({ description: "Megabytes, 10240 by default (PARPAING_DISK). Enforced on runsc only", example: 20480 }),
+  shm: whole(SHM_HELP, 1)
+    .optional()
+    .openapi({ description: "Megabytes of /dev/shm, 64 by default (Docker's). Counted in memory, so at most memory. Browsers want 512 or more", example: 512 }),
   wait: whole(WAIT_HELP, 0).max(300, { error: WAIT_HELP }).optional().openapi({ description: "Seconds to wait if the machine lacks free memory, 0 by default", example: 30 }),
   labels: z
     .record(z.string().regex(LABEL_KEY, { error: LABELS_HELP }), z.string({ error: LABELS_HELP }).max(256, { error: LABELS_HELP }), { error: LABELS_HELP })
@@ -148,7 +153,7 @@ export const createSandbox = createRoute({
   request: body(NewSandbox),
   responses: {
     201: json(Sandbox, "The sandbox, running"),
-    400: json(Problem, "An image Docker cannot use, an engine this machine lacks, a limit it cannot give, or malformed labels"),
+    400: json(Problem, "An image Docker cannot use, an engine this machine lacks, a limit it cannot give, a shm over memory, or malformed labels"),
     415: NOT_JSON,
     503: json(Problem, "Not enough free memory on the machine, even after waiting"),
   },

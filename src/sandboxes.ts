@@ -101,10 +101,13 @@ export async function create({
   runtime = RUNTIME,
   network = "internet",
   labels = {},
+  // Docker's size of /dev/shm, in MB. Its pages count in the sandbox's memory, so it cannot exceed it.
+  shm = 64,
   ...asked
-}: { image?: string; wait?: number; runtime?: string; network?: "internet" | "none"; labels?: Labels } & Partial<Limits>) {
+}: { image?: string; wait?: number; runtime?: string; network?: "internet" | "none"; labels?: Labels; shm?: number } & Partial<Limits>) {
   const limits = { ...DEFAULTS };
   for (const [key, value] of Object.entries(asked)) if (value !== undefined) limits[key as keyof Limits] = value;
+  if (shm > limits.memory) throw clientError(`shm: at most memory, ${limits.memory} MB for this sandbox`);
   const gvisor = await fits(limits, runtime, wait);
   // Internet goes through the egress proxy only, from the sandbox's own network; "none" gives no network at all.
   const net = network === "none" ? undefined : await createNetwork();
@@ -132,6 +135,7 @@ export async function create({
       MemorySwap: limits.memory * MB,
       NanoCpus: Math.round(limits.cpus * 1e9),
       PidsLimit: limits.processes,
+      ShmSize: shm * MB,
       // If the whole machine runs out of memory, the kernel kills sandbox processes first, not parpaing or Docker.
       OomScoreAdj: 500,
       // Back after a restart of the machine or of Docker, with its files but without the processes it ran.
@@ -155,7 +159,7 @@ export async function create({
       await container.remove({ force: true, v: true });
       throw error.statusCode === 400 ? imageError(image, error) : error;
     });
-    return { id: shortId(container.id), state: stateOf(true), runtime, network, ...limits, labels };
+    return { id: shortId(container.id), state: stateOf(true), runtime, network, ...limits, shm, labels };
   } catch (error) {
     if (net) await removeNetwork(net.name);
     throw error;
@@ -221,6 +225,7 @@ export async function get(id: string) {
     cpus: or((host.NanoCpus ?? 0) / 1e9),
     processes: or(host.PidsLimit),
     disk: or(Number(config.Labels?.[DISK_LABEL])),
+    shm: or((host.ShmSize ?? 0) / MB),
     labels: labelsOf(config.Labels),
   };
 }

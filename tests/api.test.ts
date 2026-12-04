@@ -284,8 +284,8 @@ describe("limits", () => {
     assert.equal(res.status, 201);
     created.push(res.data.id);
     assert.deepEqual(
-      { runtime: res.data.runtime, memory: res.data.memory, cpus: res.data.cpus, processes: res.data.processes, disk: res.data.disk },
-      { runtime: RUNTIME, memory: 1024, cpus: 1, processes: 1024, disk: 10240 },
+      { runtime: res.data.runtime, memory: res.data.memory, cpus: res.data.cpus, processes: res.data.processes, disk: res.data.disk, shm: res.data.shm },
+      { runtime: RUNTIME, memory: 1024, cpus: 1, processes: 1024, disk: 10240, shm: 64 },
     );
   });
 
@@ -294,7 +294,7 @@ describe("limits", () => {
     assert.equal(res.status, 201);
     const { id } = res.data;
     created.push(id);
-    assert.deepEqual((await api("GET", `/sandboxes/${id}`)).data, { id, state: "running", runtime: RUNTIME, network: "internet", memory: 256, cpus: 0.5, processes: 100, disk: 2048, labels: {} });
+    assert.deepEqual((await api("GET", `/sandboxes/${id}`)).data, { id, state: "running", runtime: RUNTIME, network: "internet", memory: 256, cpus: 0.5, processes: 100, disk: 2048, shm: 64, labels: {} });
     const env = await exec(id, ["sh", "-c", "env | grep -E '^PARPAING_(CPUS|DISK_MB|MEMORY_MB|PROCESSES)=' | sort"]);
     assert.deepEqual(stdout(env.text).trim().split("\n"), [
       "PARPAING_CPUS=0.5",
@@ -306,6 +306,18 @@ describe("limits", () => {
     const cgroup = GVISOR ? "grep MemTotal /proc/meminfo | tr -s ' '" : "cat /sys/fs/cgroup/memory.max /sys/fs/cgroup/cpu.max /sys/fs/cgroup/pids.max";
     const kernel = stdout((await exec(id, ["sh", "-c", cgroup])).text).trim().split("\n");
     assert.deepEqual(kernel, GVISOR ? [`MemTotal: ${256 * 1024} kB`] : [String(256 * 1024 * 1024), "50000 100000", "100"]);
+  });
+
+  test("shm sets the size of /dev/shm, for browsers", async () => {
+    const res = await api("POST", "/sandboxes", { memory: 2048, shm: 512 });
+    assert.equal(res.status, 201);
+    const { id } = res.data;
+    created.push(id);
+    assert.equal(res.data.shm, 512);
+    assert.equal((await api("GET", `/sandboxes/${id}`)).data.shm, 512);
+    // df -m: the size in MB, second field of the second line.
+    const size = stdout((await exec(id, ["sh", "-c", "df -m /dev/shm | tail -1 | tr -s ' ' | cut -d' ' -f2"])).text).trim();
+    assert.equal(size, "512");
   });
 
   test("past its memory, the command is killed", async () => {
@@ -348,6 +360,9 @@ describe("limits", () => {
       [{ cpus: 0 }, /^cpus: /],
       [{ processes: 4 }, /^processes: /],
       [{ disk: 0 }, /^disk: /],
+      [{ shm: 0 }, /^shm: /],
+      [{ shm: 1.5 }, /^shm: /],
+      [{ memory: 256, shm: 512 }, /^shm: at most memory/],
       [{ wait: 301 }, /^wait: /],
     ];
     for (const [body, error] of cases) {

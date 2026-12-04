@@ -19,6 +19,8 @@ export interface NewSandbox {
   processes?: number;
   /** Megabytes, 10240 by default, enforced on runsc only. */
   disk?: number;
+  /** Megabytes of /dev/shm, 64 by default, at most `memory`. Headless browsers want 512 or more. */
+  shm?: number;
   /** Seconds to wait if the machine lacks free memory, 0 by default. */
   wait?: number;
   /** Up to 32 key-value pairs to find the sandbox by with `list()`, such as `{ user: "alice" }`. Fixed at creation. */
@@ -34,6 +36,8 @@ export interface Sandbox {
   cpus: number | null;
   processes: number | null;
   disk: number | null;
+  /** Megabytes of /dev/shm; absent from a parpaing older than 2.2.0. */
+  shm?: number | null;
   labels: Record<string, string>;
 }
 
