@@ -26,6 +26,8 @@ services:
       - PARPAING_SUBNETS
       # Optional: more addresses the egress proxy refuses, comma-separated CIDRs (the host's own addresses are refused already).
       - PARPAING_BLOCK
+      # Optional: 1 lets sandboxes reach the local network through the egress proxy; the host stays refused. Set it on egress too.
+      - PARPAING_ALLOW_LOCAL
     volumes:
       - "/var/run/docker.sock:/var/run/docker.sock"
       # The sandbox daemon: parpaing copies its binary here at start, every sandbox mounts this volume read-only.
@@ -40,8 +42,16 @@ services:
     image: ghcr.io/enixcode/parpaing-egress:2.1.0
     container_name: parpaing-egress
     restart: unless-stopped
+    # Its rules need the host kernel's iptables: always runc, even when Docker's default engine is another one.
+    runtime: runc
     cap_add:
       - NET_ADMIN
+    environment:
+      # Optional: 1 opens the local network (10/8, 172.16/12, 192.168/16) to sandboxes; closed by default.
+      - PARPAING_ALLOW_LOCAL
+    # Empty at each start: parpaing marks here that the host's addresses are refused.
+    tmpfs:
+      - /run/parpaing
 
   # The gateway, the only port: nginx serves the web page and the brand kit, and relays everything else to the API.
   gateway:

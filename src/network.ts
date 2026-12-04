@@ -117,8 +117,13 @@ async function hostAddresses(image: string) {
   return [...text.matchAll(/inet (\d+\.\d+\.\d+\.\d+)\//g)].map((match) => match[1]);
 }
 
+// PARPAING_ALLOW_LOCAL=1: the proxy reaches the local network (egress.sh), never the host: every address of the host is refused,
+// private ones included.
+const LOCAL = process.env.PARPAING_ALLOW_LOCAL === "1";
+
 // A sandbox must not reach the host through its public addresses, which the private ranges miss: the proxy refuses them too,
 // with the CIDRs of PARPAING_BLOCK. Rules added only when missing, in the proxy's own network namespace; without a proxy, nothing to do.
+// Then a mark for egress.sh, which with the local network open starts GOST only once it is there.
 async function blockHost() {
   const egress = docker.getContainer(EGRESS);
   const info = await egress.inspect().catch((error) => {
@@ -126,10 +131,16 @@ async function blockHost() {
   });
   if (!info) return;
   const extra = (process.env.PARPAING_BLOCK ?? "").split(",").map((cidr) => cidr.trim()).filter(Boolean);
-  const addresses = [...(await hostAddresses(info.Image)).filter((ip) => !PRIVATE.some((cidr) => inRange(ip, cidr))), ...extra];
-  if (!addresses.length) return;
+  const addresses = [...(await hostAddresses(info.Image)).filter((ip) => LOCAL || !PRIVATE.some((cidr) => inRange(ip, cidr))), ...extra];
+  if (!addresses.length && !LOCAL) return;
   const exec = await egress.exec({
-    Cmd: ["sh", "-c", 'for a; do iptables -w -C OUTPUT -d "$a" -j REJECT 2>/dev/null || iptables -w -A OUTPUT -d "$a" -j REJECT || exit 1; done', "sh", ...addresses],
+    Cmd: [
+      "sh",
+      "-c",
+      'for a; do iptables -w -C OUTPUT -d "$a" -j REJECT 2>/dev/null || iptables -w -A OUTPUT -d "$a" -j REJECT || exit 1; done; mkdir -p /run/parpaing && touch /run/parpaing/host-blocked',
+      "sh",
+      ...addresses,
+    ],
     User: "root",
     AttachStdout: true,
     AttachStderr: true,
@@ -143,11 +154,18 @@ async function blockHost() {
   if ((await exitCode(exec)) !== 0) throw new Error(`cannot refuse the host's addresses: ${errors.trim()}`);
 }
 
-// At start, then each time the proxy starts.
+// At start, then each time the proxy starts. With the local network open, also each time Docker makes a network other than a
+// sandbox's: a new bridge gives the host a new address.
 export async function followEgress() {
   const started = () =>
     Promise.all([reconnect(), blockHost()].map((done) => done.catch((error) => console.error(`egress: ${error.message}`))));
   await started();
   const events = await docker.getEvents({ filters: { container: [EGRESS], event: ["start"] } });
   events.on("data", () => void started());
+  if (!LOCAL) return;
+  const networks = await docker.getEvents({ filters: { type: ["network"], event: ["create"] } });
+  networks.on("data", (chunk: Buffer) => {
+    const names = chunk.toString().split("\n").filter(Boolean).map((line) => JSON.parse(line).Actor?.Attributes?.name ?? "");
+    if (names.some((name: string) => !name.startsWith("parpaing-net-"))) blockHost().catch((error) => console.error(`egress: ${error.message}`));
+  });
 }

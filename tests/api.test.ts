@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { request } from "node:http";
 import { PassThrough } from "node:stream";
-import { after, describe, test } from "node:test";
+import { after, before, describe, test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import Docker from "dockerode";
 
@@ -675,6 +675,13 @@ describe("network", () => {
       'exec 3<>/dev/tcp/${PARPAING_PROXY%:*}/${PARPAING_PROXY#*:}; printf "CONNECT ' + target + ' HTTP/1.1\\r\\nHost: ' + target + '\\r\\n\\r\\n" >&3; timeout 15 head -1 <&3',
     ]);
   const agreed = (text: string) => /^HTTP\/1\.[01] 200/.test(stdout(text));
+  // The proxy's settings as compose gave them, or undefined without a parpaing-egress container.
+  const egressSettings = async () => {
+    const info = await new Docker().getContainer("parpaing-egress").inspect().catch(() => undefined);
+    if (!info) return undefined;
+    const env = new Map((info.Config.Env ?? []).map((pair) => [pair.slice(0, pair.indexOf("=")), pair.slice(pair.indexOf("=") + 1)]));
+    return { info, local: env.get("PARPAING_ALLOW_LOCAL") === "1", block: (env.get("PARPAING_BLOCK") ?? "").split(",").map((cidr) => cidr.trim()) };
+  };
 
   test("reaches the internet through the proxy, raw TCP included", async () => {
     const id = await newSandbox();
@@ -694,7 +701,9 @@ describe("network", () => {
     const other = await newSandbox();
     const address = stdout((await exec(other, ["sh", "-c", "grep \"$(cat /etc/hostname)\" /etc/hosts | cut -f1"])).text).trim();
     assert.match(address, /^10\.89\./);
-    for (const target of ["169.254.169.254:80", "172.17.0.1:2375", "192.168.1.1:80", "10.0.0.1.nip.io:80", `${address}:22`]) {
+    // With PARPAING_ALLOW_LOCAL=1 the local network is open: the tests of the local network below cover it.
+    const lan = (await egressSettings())?.local ? [] : ["192.168.1.1:80", "10.0.0.1.nip.io:80"];
+    for (const target of ["169.254.169.254:80", "172.17.0.1:2375", ...lan, `${address}:22`]) {
       // Exit code 0: the proxy was reached and answered or closed in time, so the refusal is the proxy's own.
       const run = await tunnel(id, target);
       assert.equal(run.data.exitCode, 0, `${target}: ${run.text}`);
@@ -702,11 +711,12 @@ describe("network", () => {
     }
   });
 
-  test("the proxy refuses the host's own public addresses", async (t) => {
+  test("the proxy refuses the host's own public addresses, and all of them with the local network open", async (t) => {
     const docker = new Docker();
     const egress = docker.getContainer("parpaing-egress");
-    const info = await egress.inspect().catch(() => undefined);
-    if (!info) return t.skip("no parpaing-egress container");
+    const settings = await egressSettings();
+    if (!settings) return t.skip("no parpaing-egress container");
+    const { info, local } = settings;
     // The host's IPv4 addresses, as parpaing reads them: the proxy's image on the host network, under runc.
     const reader = await docker.createContainer({
       Image: info.Image,
@@ -723,11 +733,56 @@ describe("network", () => {
       const size = 2 ** (32 - Number(cidr.split("/")[1]));
       return Math.floor(toInt(ip) / size) === Math.floor(toInt(cidr.split("/")[0]) / size);
     };
-    const addresses = [...(await attached).matchAll(/inet (\d+\.\d+\.\d+\.\d+)\//g)].map((match) => match[1]).filter((ip) => !ranges.some((cidr) => inRange(ip, cidr)));
+    const addresses = [...(await attached).matchAll(/inet (\d+\.\d+\.\d+\.\d+)\//g)].map((match) => match[1]).filter((ip) => local || !ranges.some((cidr) => inRange(ip, cidr)));
     if (!addresses.length) return t.skip("the host has no public IPv4 address");
     const exec = await egress.exec({ Cmd: ["iptables", "-S", "OUTPUT"], User: "root", AttachStdout: true, AttachStderr: true });
     const rules = await dockerStdout(docker, await exec.start({}));
     for (const ip of addresses) assert.match(rules, new RegExp(`^-A OUTPUT -d ${ip.replaceAll(".", "\\.")}/32 -j REJECT`, "m"), ip);
+  });
+
+  // A local network of the tests' own: 192.168.250.0/24, the proxy in it, as with a service in the same compose, and two small
+  // web servers (busybox httpd: no files of their own, nothing to save before they go). Run parpaing with PARPAING_ALLOW_LOCAL=1
+  // PARPAING_BLOCK=192.168.250.20 to test the open local network (DEV.md).
+  describe("local network", () => {
+    const docker = new Docker();
+    const LAN = { name: "parpaing-test-lan", subnet: "192.168.250.0/24", open: "192.168.250.10", blocked: "192.168.250.20" };
+    const IMAGE = "busybox:1.37";
+    const servers: Docker.Container[] = [];
+    let settings: Awaited<ReturnType<typeof egressSettings>>;
+
+    before(async () => {
+      settings = await egressSettings();
+      if (!settings) return;
+      await docker.createNetwork({ Name: LAN.name, Internal: true, IPAM: { Config: [{ Subnet: LAN.subnet }] } });
+      await docker.getNetwork(LAN.name).connect({ Container: "parpaing-egress" });
+      const progress = await docker.pull(IMAGE);
+      await new Promise((resolve, reject) => docker.modem.followProgress(progress, (error: Error | null) => (error ? reject(error) : resolve(null))));
+      for (const ip of [LAN.open, LAN.blocked]) {
+        const server = await docker.createContainer({
+          Image: IMAGE,
+          Cmd: ["httpd", "-f", "-p", "8080"],
+          HostConfig: { NetworkMode: LAN.name },
+          NetworkingConfig: { EndpointsConfig: { [LAN.name]: { IPAMConfig: { IPv4Address: ip } } } },
+        });
+        servers.push(server);
+        await server.start();
+      }
+    });
+
+    after(async () => {
+      for (const server of servers) await server.remove({ force: true });
+      const network = docker.getNetwork(LAN.name);
+      await network.disconnect({ Container: "parpaing-egress", Force: true }).catch(() => {});
+      await network.remove().catch(() => {});
+    });
+
+    test("refused by default, reached with PARPAING_ALLOW_LOCAL=1", async (t) => {
+      if (!settings) return t.skip("no parpaing-egress container");
+      const id = await newSandbox();
+      const run = await tunnel(id, `${LAN.open}:8080`);
+      assert.equal(run.data.exitCode, 0, run.text);
+      assert.equal(agreed(run.text), settings.local, run.text);
+    });
   });
 
   test("none gives no network at all", async () => {
