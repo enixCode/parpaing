@@ -784,6 +784,15 @@ describe("network", () => {
       assert.equal(agreed(run.text), settings.local, run.text);
     });
 
+    test("an address of PARPAING_BLOCK stays refused with the local network open", async (t) => {
+      if (!settings?.local || !settings.block.includes(LAN.blocked)) return t.skip(`needs PARPAING_ALLOW_LOCAL=1 PARPAING_BLOCK=${LAN.blocked}`);
+      const id = await newSandbox();
+      // The same web server as the open one, at the blocked address.
+      const run = await tunnel(id, `${LAN.blocked}:8080`);
+      assert.equal(run.data.exitCode, 0, run.text);
+      assert.ok(!agreed(run.text), run.text);
+    });
+
     test("never metadata, another sandbox, parpaing's API, the proxy itself or the host, local network open or not", async (t) => {
       if (!settings) return t.skip("no parpaing-egress container");
       const id = await newSandbox();

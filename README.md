@@ -54,6 +54,24 @@ PARPAING_ADDRESS=0.0.0.0 PARPAING_API_KEY=<key> PARPAING_HOSTS=<server IP or dom
 - **`PARPAING_HOSTS`**: the gateway answers only for `localhost`, `127.0.0.1` and these names (space-separated).
 - **Plain HTTP**: the key crosses the network in clear. For TLS, put a reverse proxy in front (Caddy, nginx).
 
+### Let sandboxes reach the local network
+
+For a service on your network, or next to parpaing on the same machine:
+
+```sh
+PARPAING_ALLOW_LOCAL=1 PARPAING_BLOCK=<router IP>,<hypervisor IP> docker compose up -d
+```
+
+| Target | With `PARPAING_ALLOW_LOCAL=1` |
+|---|---|
+| Other machines of the local network (`10/8`, `172.16/12`, `192.168/16`) | ✅ Reached |
+| A container on the `parpaing-out` network (add it to your compose file as an external network) | ✅ Reached |
+| `PARPAING_BLOCK` addresses | ❌ Refused |
+| The host, its other containers, parpaing's API | ❌ Refused |
+| Other sandboxes, cloud metadata, IPv6 | ❌ Refused |
+
+- **Use an IP address**: the proxy resolves names with public DNS, so local names (`nas.lan`, a compose service name) do not resolve.
+
 ## API
 
 | Feature | Endpoint | What it does | Status |
@@ -68,6 +86,7 @@ PARPAING_ADDRESS=0.0.0.0 PARPAING_API_KEY=<key> PARPAING_HOSTS=<server IP or dom
 | API key | `Authorization: Bearer <key>` | Optional, with `PARPAING_API_KEY` | 🟢 Done |
 | Limits | `POST /sandboxes` + `memory`, `cpus`, `processes`, `disk`, `wait` | Ceilings per sandbox, readable inside with `env`. Disk: enforced on gVisor only | 🟢 Done |
 | Network | `POST /sandboxes` + `network` | `internet` through the egress proxy (HTTP, HTTPS, SOCKS5, ssh), or `none` | 🟢 Done |
+| Local network | `PARPAING_ALLOW_LOCAL=1` | Sandboxes also reach the local network through the proxy. Off by default | 🟢 Done |
 | Engine | `POST /sandboxes` + `runtime` | `runc` or `runsc` (gVisor), `PARPAING_RUNTIME` for the default | 🟢 Done |
 | Labels | `POST /sandboxes` + `labels`<br>`GET /sandboxes?label=key=value` | Key-value pairs fixed at creation, to find your sandboxes again. The list keeps the sandboxes that carry every `label` asked. Not a protection: the API key opens every sandbox | 🟢 Done |
 
@@ -159,7 +178,7 @@ Planned for 2.x, see the [roadmap](ROADMAP.md).
 - **A sandbox is a Docker container** labelled `parpaing.sandbox`. Parpaing never touches other containers.
 - **Always on**: the container runs the parpaing daemon, mounted read-only, and waits for commands: any image works, even one without a shell. It starts again with Docker, with its files but not its processes.
 - **Commands through the daemon**: parpaing reaches it with `docker exec`, never through the network. Details in [DEV.md](DEV.md).
-- **Its own network**: each sandbox sits alone in an internal network. Its only way out is the egress proxy (GOST), which refuses the host (its own addresses included, `PARPAING_BLOCK` for others), the local network, cloud metadata and other sandboxes. Programs find it in `HTTP_PROXY`, `HTTPS_PROXY` and `ALL_PROXY`; ssh with `-o ProxyCommand='nc -X connect -x $PARPAING_PROXY %h %p'`. Programs that ignore proxies (`psql`) need `proxychains` or an ssh tunnel.
+- **Its own network**: each sandbox sits alone in an internal network. Its only way out is the egress proxy (GOST), which refuses the host (its own addresses included, `PARPAING_BLOCK` for others), the local network (unless `PARPAING_ALLOW_LOCAL=1`), cloud metadata and other sandboxes. Programs find it in `HTTP_PROXY`, `HTTPS_PROXY` and `ALL_PROXY`; ssh with `-o ProxyCommand='nc -X connect -x $PARPAING_PROXY %h %p'`. Programs that ignore proxies (`psql`) need `proxychains` or an ssh tunnel.
 - **No state in Parpaing**: Docker keeps everything.
 - **One port**: the `gateway` container (nginx) serves the web page and the brand kit, and relays the API. The `parpaing` container also works without the page; sandboxes with internet need the `egress` container.
 

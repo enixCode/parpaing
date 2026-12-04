@@ -54,9 +54,19 @@ The gateway is not in front: the tests of `/docs` security headers and of host n
 
 - **Host names**: `gateway/default.conf.template`, filled in at start by the nginx image (only `PARPAING_HOSTS`, nginx's own `$` variables stay). A Host outside the list hits the `default_server`, which closes the connection (`444`): no DNS rebinding.
 - **Key check**: `src/start.ts`, run first by `main.ts`: an exposed `PARPAING_ADDRESS` without `PARPAING_API_KEY` stops parpaing (exit 1).
+- **Fixed rules**: `egress/egress.sh`, before GOST starts: loopback, link-local and metadata, reserved ranges, `PARPAING_SUBNETS` (other sandboxes), the proxy's own addresses, `PARPAING_BLOCK`; the private ranges unless `PARPAING_ALLOW_LOCAL=1`. All `REJECT`, so their order does not matter.
+- **The API's wall**: the proxy sits alone on `parpaing-out`; parpaing and the gateway on `parpaing_default`. Docker drops traffic between two networks.
 - **The host's own addresses**: at start and on each start of `parpaing-egress` (`src/network.ts`), a short-lived container of the egress image on the host network, always under runc, runs `ip -4 -o addr show`.
 - **Rules**: its addresses outside the private ranges, plus `PARPAING_BLOCK`, become `REJECT` rules in the egress container's `OUTPUT` chain, by `docker exec`, added only when missing (`iptables -C || -A`).
+- **Local network open**: every host address, private ones included, plus the subnet of every Docker network the proxy is not in (Docker lets any network reach a published port at its container's address: the gateway, so the API) and the proxy's current addresses. Again on each Docker `network create` or `connect` outside sandbox networks. Then `/run/parpaing/host-blocked` (a tmpfs, empty at each start): `egress.sh` starts GOST only once it exists, so a failure leaves sandboxes without a way out, never with a hole.
 - **Failures**: logged as `egress: ...`, parpaing keeps running.
+
+Test the open local network: the tests read the proxy's settings and make their own local network, `192.168.250.0/24`.
+
+```sh
+PARPAING_ALLOW_LOCAL=1 PARPAING_BLOCK=192.168.250.20 docker compose up -d
+npm test
+```
 
 ## The sandbox daemon (daemon/, Go)
 

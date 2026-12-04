@@ -24,6 +24,7 @@ Each sandbox runs with an engine (an OCI runtime), chosen with `runtime` or `PAR
 | Process limit | ✅ | ✅ | ❓ | The machine stays responsive (tested on a 2 GB VM). runsc: the limit counts gVisor's own threads; one process stops at about 4,000 threads, a fork bomb stops the whole sandbox. The memory cap is what protects the machine: without it, the VM froze |
 | Back after a restart | ✅ | ❌ | ❓ | Docker restarts the sandbox on every engine. runsc: it comes back empty, every file written is lost; save the work with an archive first |
 | Network isolation, egress proxy | ✅ | ✅ | ❓ | One internal network per sandbox, the egress proxy as the only way out: nothing depends on the engine |
+| Local network (`PARPAING_ALLOW_LOCAL`) | ✅ | ❓ | ❓ | The rules live in the egress proxy, which always runs on runc: expected the same everywhere |
 | Stop a command | ❓ | ❓ | ❓ | Stops the command and everything it started |
 | Archives | ✅ | ✅ | ❓ | The sandbox's own `tar` runs through exec |
 | Stop and start | ❓ | ❓ | ❓ | |

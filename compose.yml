@@ -51,6 +51,8 @@ services:
       - PARPAING_ALLOW_LOCAL
       # The sandboxes' range, as parpaing reads it: always refused, so a sandbox never reaches another one.
       - PARPAING_SUBNETS
+      # Refused before the proxy starts, the local network open or not.
+      - PARPAING_BLOCK
     # Alone on its own network, never on parpaing's: Docker drops traffic between two networks, so sandboxes cannot reach the API.
     # A service the sandboxes must reach on this machine (La Gateway) joins parpaing-out.
     networks:

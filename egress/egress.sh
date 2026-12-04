@@ -12,6 +12,9 @@ reject 0.0.0.0/8 100.64.0.0/10 127.0.0.0/8 169.254.0.0/16 192.0.0.0/24 198.18.0.
 # Never: the other sandboxes (their whole range, the proxy's legs included), and this proxy's own addresses. parpaing's API is
 # out of reach by another wall: it sits on another Docker network than this proxy (compose.yml).
 reject "${PARPAING_SUBNETS:-10.89.0.0/16}" $(ip -4 -o addr show | sed -n 's/.* inet \([0-9.]*\)\/.*/\1/p')
+# PARPAING_BLOCK, comma-separated CIDRs: refused even with the local network open (a hypervisor, a box). A malformed one stops
+# the proxy: sandboxes get no way out rather than a hole.
+reject $(echo "${PARPAING_BLOCK:-}" | tr ',' ' ')
 # The local network (and Docker's networks): refused unless PARPAING_ALLOW_LOCAL=1. Open, the host stays refused: parpaing adds
 # its addresses, private ones included, and GOST starts only once they are in.
 if [ "${PARPAING_ALLOW_LOCAL:-}" = 1 ]; then
