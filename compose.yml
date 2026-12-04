@@ -49,6 +49,12 @@ services:
     environment:
       # Optional: 1 opens the local network (10/8, 172.16/12, 192.168/16) to sandboxes; closed by default.
       - PARPAING_ALLOW_LOCAL
+      # The sandboxes' range, as parpaing reads it: always refused, so a sandbox never reaches another one.
+      - PARPAING_SUBNETS
+    # Alone on its own network, never on parpaing's: Docker drops traffic between two networks, so sandboxes cannot reach the API.
+    # A service the sandboxes must reach on this machine (La Gateway) joins parpaing-out.
+    networks:
+      - out
     # Empty at each start: parpaing marks here that the host's addresses are refused.
     tmpfs:
       - /run/parpaing
@@ -68,6 +74,11 @@ services:
       - PARPAING_HOSTS=${PARPAING_HOSTS:-}
     ports:
       - "${PARPAING_ADDRESS:-127.0.0.1}:8090:80"
+
+networks:
+  # The egress proxy's way to the internet and to the local network. A fixed name, for other compose files to join.
+  out:
+    name: parpaing-out
 
 volumes:
   # A fixed name, whatever this compose file's folder: sandboxes mount it by this name.

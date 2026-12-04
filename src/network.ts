@@ -121,6 +121,20 @@ async function hostAddresses(image: string) {
 // private ones included.
 const LOCAL = process.env.PARPAING_ALLOW_LOCAL === "1";
 
+// With the local network open, the containers of this machine count as the host: Docker lets any network reach a published port
+// at its container's address, parpaing's gateway (the API) included. Refused: the subnets of every Docker network the proxy is
+// not in, but the sandboxes' (refused by their range), and the proxy's own addresses, those of networks it joined after its start
+// included. A network the proxy joins later stays refused until the proxy restarts: a service for the sandboxes joins parpaing-out.
+async function otherNetworks() {
+  // Read now, not before the host's addresses: a network just made may have the proxy in it by then.
+  const egress = Object.values((await docker.getContainer(EGRESS).inspect()).NetworkSettings.Networks);
+  const joined = new Set(egress.map((network) => network.NetworkID));
+  const subnets = (await docker.listNetworks())
+    .filter((network) => !joined.has(network.Id) && network.Labels?.[NETWORK_LABEL] === undefined)
+    .flatMap((network) => (network.IPAM?.Config ?? []).map((config) => config.Subnet ?? ""));
+  return [...subnets, ...egress.map((network) => network.IPAddress)].filter((cidr) => /^\d+\.\d+\.\d+\.\d+(\/\d+)?$/.test(cidr));
+}
+
 // A sandbox must not reach the host through its public addresses, which the private ranges miss: the proxy refuses them too,
 // with the CIDRs of PARPAING_BLOCK. Rules added only when missing, in the proxy's own network namespace; without a proxy, nothing to do.
 // Then a mark for egress.sh, which with the local network open starts GOST only once it is there.
@@ -131,7 +145,8 @@ async function blockHost() {
   });
   if (!info) return;
   const extra = (process.env.PARPAING_BLOCK ?? "").split(",").map((cidr) => cidr.trim()).filter(Boolean);
-  const addresses = [...(await hostAddresses(info.Image)).filter((ip) => LOCAL || !PRIVATE.some((cidr) => inRange(ip, cidr))), ...extra];
+  const host = (await hostAddresses(info.Image)).filter((ip) => LOCAL || !PRIVATE.some((cidr) => inRange(ip, cidr)));
+  const addresses = [...host, ...(LOCAL ? await otherNetworks() : []), ...extra];
   if (!addresses.length && !LOCAL) return;
   const exec = await egress.exec({
     Cmd: [
@@ -155,7 +170,8 @@ async function blockHost() {
 }
 
 // At start, then each time the proxy starts. With the local network open, also each time Docker makes a network other than a
-// sandbox's: a new bridge gives the host a new address.
+// sandbox's (a new bridge gives the host a new address), or connects the proxy to one (it gets a new address). Only the proxy's
+// connects: hostAddresses' own container joins the host network, which would start it again without end.
 export async function followEgress() {
   const started = () =>
     Promise.all([reconnect(), blockHost()].map((done) => done.catch((error) => console.error(`egress: ${error.message}`))));
@@ -163,9 +179,19 @@ export async function followEgress() {
   const events = await docker.getEvents({ filters: { container: [EGRESS], event: ["start"] } });
   events.on("data", () => void started());
   if (!LOCAL) return;
-  const networks = await docker.getEvents({ filters: { type: ["network"], event: ["create"] } });
-  networks.on("data", (chunk: Buffer) => {
-    const names = chunk.toString().split("\n").filter(Boolean).map((line) => JSON.parse(line).Actor?.Attributes?.name ?? "");
-    if (names.some((name: string) => !name.startsWith("parpaing-net-"))) blockHost().catch((error) => console.error(`egress: ${error.message}`));
+  const networks = await docker.getEvents({ filters: { type: ["network"], event: ["create", "connect"] } });
+  networks.on("data", async (chunk: Buffer) => {
+    try {
+      const events = chunk.toString().split("\n").filter(Boolean).map((line) => JSON.parse(line));
+      const egress = await docker.getContainer(EGRESS).inspect().then((info) => info.Id, () => "");
+      const relevant = events.some(
+        (event) =>
+          !(event.Actor?.Attributes?.name ?? "").startsWith("parpaing-net-") &&
+          (event.Action === "create" || (egress && event.Actor?.Attributes?.container === egress)),
+      );
+      if (relevant) await blockHost();
+    } catch (error) {
+      console.error(`egress: ${(error as Error).message}`);
+    }
   });
 }

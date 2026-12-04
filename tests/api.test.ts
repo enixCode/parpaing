@@ -783,6 +783,43 @@ describe("network", () => {
       assert.equal(run.data.exitCode, 0, run.text);
       assert.equal(agreed(run.text), settings.local, run.text);
     });
+
+    test("never metadata, another sandbox, parpaing's API, the proxy itself or the host, local network open or not", async (t) => {
+      if (!settings) return t.skip("no parpaing-egress container");
+      const id = await newSandbox();
+      const other = await newSandbox();
+      const sandbox = stdout((await exec(other, ["sh", "-c", "grep \"$(cat /etc/hostname)\" /etc/hosts | cut -f1"])).text).trim();
+      const addresses = async (name: string) =>
+        Object.values((await docker.getContainer(name).inspect()).NetworkSettings.Networks).map((network) => network.IPAddress).filter(Boolean);
+      // The host, through the bridges of the proxy's networks: Docker's TCP port, the way to its socket when it listens.
+      const gateways = await Promise.all(["parpaing-out", LAN.name].map(async (name) => (await docker.getNetwork(name).inspect()).IPAM?.Config?.[0]?.Gateway));
+      const targets = [
+        "169.254.169.254:80",
+        `${sandbox}:22`,
+        ...(await addresses("parpaing")).map((ip) => `${ip}:8090`),
+        ...(await addresses("parpaing-gateway")).map((ip) => `${ip}:80`),
+        ...(await addresses("parpaing-egress")).map((ip) => `${ip}:3128`),
+        ...gateways.filter(Boolean).map((ip) => `${ip}:2375`),
+      ];
+      // 0: the proxy refused. 124: the packets went nowhere until the timeout, as Docker drops them between two networks.
+      for (const target of targets) {
+        const run = await tunnel(id, target);
+        assert.ok([0, 124].includes(run.data.exitCode), `${target}: ${run.text}`);
+        assert.ok(!agreed(run.text), target);
+      }
+      // Nothing listens there for sure: the refusal must be a rule of the proxy, not a closed port. Local network closed, the
+      // private ranges hold the host's bridges already.
+      const listing = await docker.getContainer("parpaing-egress").exec({ Cmd: ["iptables", "-S", "OUTPUT"], User: "root", AttachStdout: true, AttachStderr: true });
+      const rules = await dockerStdout(docker, await listing.start({}));
+      // Open, the networks of parpaing's API and gateway are refused whole: Docker lets any network reach a published port.
+      const apiNetworks = await Promise.all(
+        Object.values((await docker.getContainer("parpaing").inspect()).NetworkSettings.Networks).map(async (network) => (await docker.getNetwork(network.NetworkID).inspect()).IPAM?.Config?.[0]?.Subnet ?? ""),
+      );
+      const local = settings.local ? [...gateways.filter(Boolean).map((ip) => `${ip}/32`), ...apiNetworks] : [];
+      for (const cidr of ["10.89.0.0/16", ...local]) {
+        assert.match(rules, new RegExp(`^-A OUTPUT -d ${cidr.replaceAll(".", "\\.")} -j REJECT`, "m"), cidr);
+      }
+    });
   });
 
   test("none gives no network at all", async () => {
