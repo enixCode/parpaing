@@ -1,5 +1,11 @@
 <p align="center"><img src="docs/brand/banner.svg" alt="parpaing, the building block for AI agents" width="100%"></p>
 
+<p align="center">
+  <a href="https://github.com/enixCode/parpaing/stargazers"><img src="https://img.shields.io/github/stars/enixCode/parpaing?style=for-the-badge&logo=github&label=Star%20parpaing&color=5cc2ff&labelColor=191c24" alt="Star parpaing on GitHub"></a>
+  <br>
+  <sub>Like parpaing? A star supports the project and keeps me building it.</sub>
+</p>
+
 # parpaing
 
 **parpaing** (French for *cinder block*): self-hosted sandboxes for AI agents, driven by an HTTP API. Your own machine, only Docker.
